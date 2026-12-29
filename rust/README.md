@@ -17,7 +17,7 @@ documentation. The man pages are in [`man/`](man/).
 ## Use
 
 ```bash
-find ~ -type f | ua -
+ua -r ~
 ```
 
 ```bash
@@ -29,7 +29,7 @@ find /usr/include -name '*.h' | ua -wm256 -2 -s, -
 ```
 
 ```bash
-find ~ -type f | kua -f favourite.mpg -
+kua -r -f favourite.mpg ~
 ```
 
 ## Performance
@@ -48,6 +48,10 @@ each run (median of 3). "Warm" is the best of several runs after a first one. Co
 | 20,000 files of 64 KiB                | cold  | 5.14 s | 1.84 s        | 0.45 s |
 | 8 files of 256 MiB                    | cold  | 3.74 s | 3.69 s        | 0.82 s |
 | 2 identical files of 512 MiB          | cold  | 0.69 s | 0.70 s        | 0.72 s |
+
+The table times the search itself, with file names taken from a list. Using
+`ua -r` instead of piping from `find` also saves time: on `/usr`, 1.23 s against
+1.61 s cold, and 0.17 s against 0.21 s warm (median of 7).
 
 The last row is limited by the disk alone. Results on spinning disks and
 network file systems have not been measured; try `-j1` there.
@@ -73,6 +77,7 @@ that its output still matches `md5sum`.
 
 | file              | contents                                            |
 |-------------------|-----------------------------------------------------|
+| `src/walk.rs`     | listing the files under directories                 |
 | `src/content.rs`  | what `-i`, `-w` and `-m` mean; the only file reader |
 | `src/compare.rs`  | comparing two files                                 |
 | `src/digest.rs`   | hashing                                             |
@@ -104,7 +109,7 @@ Changed:
 * `-b` is accepted and ignored.
 * Only regular files are examined, so pipes such as `<(command)` are skipped.
 * `kua` stops with an error if the `-f` file cannot be read.
-* New: `-0` for NUL terminated names, and `-j` to set the number of threads.
+* New: `-r` to search directories, `-0` for NUL terminated names, and `-j` to set the number of threads.
 
 ## Licence
 

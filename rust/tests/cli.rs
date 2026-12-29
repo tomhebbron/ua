@@ -208,3 +208,49 @@ fn agrees_with_brute_force() {
         .collect();
     assert_eq!(hashed, expected);
 }
+
+#[test]
+fn searches_directories() {
+    let dir = Dir::new();
+    fs::create_dir_all(dir.0.join("t/b/c")).unwrap();
+    dir.file("t/b/c/deep", "x")
+        .file("t/a", "x")
+        .file("t/.hidden", "x");
+    dir.file("t/b/other", "y").file("top", "x");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        // Neither a loop nor a second name for a file should appear.
+        symlink("..", dir.0.join("t/b/loop")).unwrap();
+        symlink("a", dir.0.join("t/alias")).unwrap();
+        symlink("t", dir.0.join("linked")).unwrap();
+        assert_eq!(
+            dir.stdout(UA, &["-r", "linked"]),
+            "linked/.hidden linked/a linked/b/c/deep\n"
+        );
+    }
+    // Operand order is kept, and each tree is sorted.
+    assert_eq!(
+        dir.stdout(UA, &["-r", "top", "t"]),
+        "top t/.hidden t/a t/b/c/deep\n"
+    );
+    assert_eq!(
+        dir.run(UA, &["-r", "-"], "t\n").stdout,
+        b"t/.hidden t/a t/b/c/deep\n"
+    );
+    assert_eq!(dir.stdout(UA, &["t", "top"]), "");
+    assert_eq!(
+        dir.stdout(KUA, &["-rf", "top", "t"]),
+        "t/.hidden\nt/a\nt/b/c/deep\n"
+    );
+}
+
+#[test]
+fn searches_very_deep_trees() {
+    let dir = Dir::new();
+    let deep = dir.0.join("d/".repeat(1500));
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("one"), "x").unwrap();
+    fs::write(deep.join("two"), "x").unwrap();
+    assert_eq!(dir.stdout(UA, &["-r", "d"]).split(' ').count(), 2);
+}

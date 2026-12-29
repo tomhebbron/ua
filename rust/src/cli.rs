@@ -9,6 +9,7 @@ use std::io::{self, BufRead};
 use std::path::PathBuf;
 
 use crate::content::Normalise;
+use crate::walk;
 
 /// One parsed option.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,6 +82,8 @@ pub struct Common {
     pub normalise: Normalise,
     /// `-v`.
     pub verbose: bool,
+    /// `-r`: search directories.
+    pub recursive: bool,
     /// `-n`, inverted.
     pub ignore_size: bool,
     /// `-0`: paths are NUL terminated on input and output.
@@ -91,7 +94,7 @@ pub struct Common {
 
 impl Common {
     /// The `getopt` letters handled by [`Common::apply`].
-    pub const SPEC: &'static str = "iwvn0j:b:";
+    pub const SPEC: &'static str = "iwvn0rj:b:";
 
     /// Applies a shared option. Returns `false` if `opt` is not one.
     pub fn apply(&mut self, opt: &Opt) -> Result<bool, String> {
@@ -102,6 +105,7 @@ impl Common {
             'v' => self.verbose = true,
             'n' => self.ignore_size = true,
             '0' => self.nul = true,
+            'r' => self.recursive = true,
             'j' => {
                 self.threads = usize::try_from(number(value)?)
                     .ok()
@@ -144,6 +148,22 @@ impl Common {
             }
             _ => Ok(operands.into_iter().map(PathBuf::from).collect()),
         }
+    }
+
+    /// With `-r`, replaces directories in `paths` by the files under them,
+    /// reporting unreadable ones if `-v` is set. Call after
+    /// [`Common::start_threads`], as the search is parallel.
+    pub fn expand(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+        if !self.recursive {
+            return paths;
+        }
+        let found = walk::expand(paths);
+        if self.verbose {
+            for (path, error) in &found.errors {
+                eprintln!("Skipping {}, {error}", path.display());
+            }
+        }
+        found.files
     }
 
     /// The byte that ends each output record.

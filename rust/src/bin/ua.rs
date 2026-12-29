@@ -12,6 +12,7 @@ const HELP: &str = "\
 ua [OPTION]... [FILE]...
 
 where OPTION is
+  -r:         search directories (symbolic links in them are not followed)
   -i:         ignore case
   -w:         ignore white space
   -n:         do not group by file size
@@ -43,7 +44,8 @@ the size of the first stage. With -w, <max> counts non-white bytes.
 
 Examples.
 
-  $ find ~ -type f | ua -
+  $ ua -r ~
+  $ find ~ -type f -newer stamp | ua -
   $ find ~ -type f -print0 | ua -0 - | xargs -0 ...
   $ find /usr/include -name '*.h' | ua -wm256 -2s, -
 ";
@@ -125,8 +127,9 @@ fn print(args: &Args, report: &Report, mut out: impl Write) -> io::Result<()> {
     out.flush()
 }
 
-fn run(args: Args) -> Result<(), String> {
+fn run(mut args: Args) -> Result<(), String> {
     args.common.start_threads()?;
+    args.paths = args.common.expand(args.paths);
     let mut report = find(&args.paths, &args.config);
 
     if args.common.verbose {

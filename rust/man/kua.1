@@ -13,6 +13,9 @@ from standard input.
 \fB\-f\fR \fIfile\fR
 the file to compare with (required)
 .TP
+.B \-r
+search directories; symbolic links found inside them are not followed
+.TP
 .B \-i
 ignore the case of ASCII letters
 .TP
@@ -38,7 +41,7 @@ report skipped files on standard error
 help
 .SH EXAMPLES
 .nf
-find ~ \-type f | kua \-f ~/music/fav.mpg \-
+kua \-r \-f ~/music/fav.mpg ~
 .fi
 .SH "SEE ALSO"
 .BR ua (1)

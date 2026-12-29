@@ -9,6 +9,7 @@
 //!
 //! | module       | responsibility                                          |
 //! |--------------|---------------------------------------------------------|
+//! | [`walk`]     | listing the files under directories (`-r`)              |
 //! | [`content`]  | what "the contents of a file" means (`-i`, `-w`, `-m`)  |
 //! | [`compare`]  | are two files the same? (early exit, no hashing)        |
 //! | [`digest`]   | hashing a file's contents                               |
@@ -37,3 +38,4 @@ pub mod compare;
 pub mod content;
 pub mod digest;
 pub mod finder;
+pub mod walk;

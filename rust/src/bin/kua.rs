@@ -15,6 +15,7 @@ kua [OPTION]... -f <file> [FILE]...
 
 where OPTION is
   -f <file>:  file to compare to
+  -r:         search directories (symbolic links in them are not followed)
   -i:         ignore case
   -w:         ignore white space
   -n:         do not compare file sizes first
@@ -30,7 +31,7 @@ const VERBOSE_HELP: &str = "
 kua looks for files which are identical to the one given as the argument of -f.
 
   $ kua -f f.txt *
-  $ find ~ -type f | kua -f f.txt -
+  $ kua -r -f f.txt ~
 ";
 
 /// How many candidates are compared before their results are printed, so that
@@ -87,6 +88,7 @@ fn run(args: Args) -> Result<(), String> {
         paths,
     } = args;
     common.start_threads()?;
+    let paths = common.expand(paths);
 
     let fail = |e: io::Error| format!("{}: {e}", reference.display());
     let size = regular_file_size(&reference).map_err(fail)?;

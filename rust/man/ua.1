@@ -13,6 +13,10 @@ line. With \fB\-\fR as the only operand, file names are read from standard
 input, one per line.
 .SH OPTIONS
 .TP
+.B \-r
+search directories. Symbolic links found inside them are not followed. A file
+reached from two operands is listed twice, as if it were two identical files.
+.TP
 .B \-i
 ignore the case of ASCII letters
 .TP
@@ -57,7 +61,8 @@ help
 when given no arguments.
 .SH EXAMPLES
 .nf
-find ~ \-type f | ua \-
+ua \-r ~
+find ~ \-type f \-newer stamp | ua \-
 find /usr/include \-name '*.h' | ua \-wm256 \-2 \-s, \-
 .fi
 .SH AUTHOR

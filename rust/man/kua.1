@@ -1,0 +1,44 @@
+.TH KUA 1 "December 2026" "kua 2.0.0" "User Commands"
+.SH NAME
+kua \- find files identical to a given one
+.SH SYNOPSIS
+.B kua
+[\fIOPTION\fR]... \fB\-f\fR \fIfile\fR [\fIFILE\fR]...
+.SH DESCRIPTION
+\fBkua\fR prints, one per line and in input order, those files which are
+identical to \fIfile\fR. With \fB\-\fR as the only operand, file names are read
+from standard input.
+.SH OPTIONS
+.TP
+\fB\-f\fR \fIfile\fR
+the file to compare with (required)
+.TP
+.B \-i
+ignore the case of ASCII letters
+.TP
+.B \-w
+ignore white space
+.TP
+.B \-n
+do not compare file sizes first
+.TP
+.B \-0
+NUL terminated input and output
+.TP
+\fB\-j\fR \fIn\fR
+number of threads (default: four per CPU, at most 32)
+.TP
+\fB\-b\fR \fIsize\fR
+accepted for compatibility; has no effect
+.TP
+.B \-v
+report skipped files on standard error
+.TP
+.B \-h
+help
+.SH EXAMPLES
+.nf
+find ~ \-type f | kua \-f ~/music/fav.mpg \-
+.fi
+.SH "SEE ALSO"
+.BR ua (1)

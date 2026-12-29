@@ -1,0 +1,16 @@
+[package]
+name = "ua"
+version = "2.0.0"
+edition = "2021"
+description = "Find sets of identical files (ua) and files identical to a given one (kua)"
+license = "MPL-1.1 OR GPL-2.0-or-later"
+
+[dependencies]
+blake3 = "1"
+md-5 = "0.10"
+rayon = "1"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true

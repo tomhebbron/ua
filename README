@@ -68,3 +68,8 @@ USAGE:
 
    $ ua -vh
    $ kua -vh
+
+RUST:
+=====
+
+  A faster rewrite of ua and kua in Rust is in rust/. See rust/README.md.

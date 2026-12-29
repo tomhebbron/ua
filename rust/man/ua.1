@@ -1,0 +1,68 @@
+.TH UA 1 "December 2026" "ua 2.0.0" "User Commands"
+.SH NAME
+ua \- find sets of identical files
+.SH SYNOPSIS
+.B ua
+[\fIOPTION\fR]... [\fIFILE\fR]...
+.br
+.B ua
+[\fIOPTION\fR]... \fB\-\fR
+.SH DESCRIPTION
+Given a list of files, \fBua\fR prints the sets of identical ones, one set per
+line. With \fB\-\fR as the only operand, file names are read from standard
+input, one per line.
+.SH OPTIONS
+.TP
+.B \-i
+ignore the case of ASCII letters
+.TP
+.B \-w
+ignore white space (space, tab, carriage return, line feed)
+.TP
+\fB\-m\fR \fImax\fR
+consider only the first \fImax\fR bytes (with \fB\-w\fR, non-white bytes), so
+files of different lengths may match; 0 means everything
+.TP
+.B \-2
+compare whole files, using \fImax\fR only as the size of the first stage;
+requires \fB\-m\fR
+.TP
+.B \-n
+do not group by file size
+.TP
+\fB\-s\fR \fIsep\fR
+separator between file names (default space)
+.TP
+.B \-p
+print the MD5 of each set first; matches \fBmd5sum\fR(1) unless \fB\-i\fR,
+\fB\-w\fR or \fB\-m\fR are set
+.TP
+.B \-0
+input names and output names are NUL terminated, and each set ends with an
+additional NUL. With \fB\-s\fR, only the sets are NUL terminated.
+.TP
+\fB\-j\fR \fIn\fR
+number of threads (default: four per CPU, at most 32); 1 suits spinning disks
+.TP
+\fB\-b\fR \fIsize\fR
+accepted for compatibility; has no effect
+.TP
+.B \-v
+report skipped files on standard error; before \fB\-h\fR, give longer help
+.TP
+.B \-h
+help
+.SH EXIT STATUS
+0 on success, even if some files were skipped; 1 on a usage or output error, or
+when given no arguments.
+.SH EXAMPLES
+.nf
+find ~ \-type f | ua \-
+find /usr/include \-name '*.h' | ua \-wm256 \-2 \-s, \-
+.fi
+.SH AUTHOR
+Istvan T. Hernadvolgyi, EU.EDGE LLC, 2007 (original).
+.SH "SEE ALSO"
+.BR kua (1),
+.BR find (1),
+.BR md5sum (1)

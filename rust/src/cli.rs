@@ -2,11 +2,15 @@
 //!
 //! The parser follows POSIX `getopt`, as the original did: options cluster
 //! (`-iw`), values may be attached or separate (`-m256`, `-m 256`), `--` ends
-//! the options and the first operand ends them too.
+//! the options and the first operand ends them too. Long options take their
+//! value as `--min=1M` or `--min 1M`.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead};
 use std::path::PathBuf;
+
+use globset::{Glob, GlobSetBuilder};
+use regex::bytes::Regex;
 
 use crate::content::Normalise;
 use crate::walk;
@@ -20,11 +24,34 @@ pub struct Opt {
     pub value: Option<OsString>,
 }
 
+/// A long option: its name, the letter reported for it, and whether it takes a
+/// value.
+pub type Long = (&'static str, char, bool);
+
+/// Long options shared by both programs. The letters are internal: they are not
+/// accepted as short options unless also in the `getopt` string.
+pub const LONG: &[Long] = &[
+    ("recursive", 'r', false),
+    ("depth", 'D', true),
+    ("min", 'A', true),
+    ("max", 'X', true),
+    ("no-empty", 'E', false),
+    ("name", 'G', true),
+    ("regex", 'R', true),
+    ("skip-links", 'L', false),
+    ("threads", 'j', true),
+    ("null", '0', false),
+    ("verbose", 'v', false),
+    ("help", 'h', false),
+    ("version", 'Z', false),
+];
+
 /// Splits `args` into options and operands. `spec` is a `getopt` string: each
 /// letter is an option, and a following `:` means it takes a value.
 pub fn parse(
     args: impl IntoIterator<Item = OsString>,
     spec: &str,
+    long: &[Long],
 ) -> Result<(Vec<Opt>, Vec<OsString>), String> {
     let mut args = args.into_iter();
     let mut options = Vec::new();
@@ -34,6 +61,30 @@ pub fn parse(
         let bytes = arg.as_encoded_bytes();
         if bytes == b"--" {
             break;
+        }
+        if let Some(text) = bytes.strip_prefix(b"--") {
+            let (name, attached) = match text.iter().position(|&b| b == b'=') {
+                Some(at) => (&text[..at], Some(&text[at + 1..])),
+                None => (text, None),
+            };
+            let &(found, letter, takes_value) = long
+                .iter()
+                .find(|l| l.0.as_bytes() == name)
+                .ok_or_else(|| format!("unrecognised option '{}'", arg.to_string_lossy()))?;
+            let value = match (takes_value, attached) {
+                (true, Some(value)) => Some(os_string(value.to_vec())),
+                (true, None) => Some(
+                    args.next()
+                        .ok_or_else(|| format!("option --{found} requires an argument"))?,
+                ),
+                (false, None) => None,
+                (false, Some(_)) => return Err(format!("option --{found} takes no argument")),
+            };
+            options.push(Opt {
+                name: letter,
+                value,
+            });
+            continue;
         }
         if bytes.len() < 2 || bytes[0] != b'-' {
             operands.push(arg);
@@ -67,12 +118,41 @@ pub fn parse(
     Ok((options, operands))
 }
 
-/// Parses a byte count.
+/// Parses a non-negative number.
 pub fn number(value: &OsStr) -> Result<u64, String> {
     value
         .to_str()
         .and_then(|v| v.parse().ok())
         .ok_or_else(|| format!("invalid number: {}", value.to_string_lossy()))
+}
+
+/// Parses a byte count with an optional unit: `k`, `M`, `G`, `T` (or `KB`, ...)
+/// are powers of 1000, `KiB`, `MiB`, ... powers of 1024.
+pub fn size(value: &OsStr) -> Result<u64, String> {
+    let invalid = || format!("invalid size: {}", value.to_string_lossy());
+    let text = value.to_str().ok_or_else(invalid)?;
+    let split = text
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(text.len());
+    let (digits, unit) = text.split_at(split);
+    let unit = unit.to_ascii_lowercase();
+    let (prefix, base) = match unit.strip_suffix("ib") {
+        Some(prefix) => (prefix, 1024u64),
+        None => (unit.strip_suffix('b').unwrap_or(&unit), 1000),
+    };
+    let power = match prefix {
+        "" if base == 1000 => 0,
+        "k" => 1,
+        "m" => 2,
+        "g" => 3,
+        "t" => 4,
+        _ => return Err(invalid()),
+    };
+    digits
+        .parse::<u64>()
+        .ok()
+        .and_then(|n| n.checked_mul(base.pow(power)))
+        .ok_or_else(invalid)
 }
 
 /// Settings common to both programs.
@@ -82,8 +162,9 @@ pub struct Common {
     pub normalise: Normalise,
     /// `-v`.
     pub verbose: bool,
-    /// `-r`: search directories.
-    pub recursive: bool,
+    /// What to include: `-r`, `--depth`, the filters and `--skip-links`.
+    pub walk: walk::Options,
+    globs: Vec<Glob>,
     /// `-n`, inverted.
     pub ignore_size: bool,
     /// `-0`: paths are NUL terminated on input and output.
@@ -105,7 +186,24 @@ impl Common {
             'v' => self.verbose = true,
             'n' => self.ignore_size = true,
             '0' => self.nul = true,
-            'r' => self.recursive = true,
+            'r' => self.walk.recursive = true,
+            'D' => {
+                self.walk.recursive = true;
+                self.walk.max_depth = Some(usize::try_from(number(value)?).unwrap_or(usize::MAX));
+            }
+            'A' => self.walk.filter.min = Some(size(value)?.max(self.walk.filter.min.unwrap_or(0))),
+            'E' => self.walk.filter.min = Some(self.walk.filter.min.unwrap_or(0).max(1)),
+            'X' => self.walk.filter.max = Some(size(value)?),
+            'G' => {
+                let pattern = value.to_str().ok_or("--name must be UTF-8")?;
+                self.globs
+                    .push(Glob::new(pattern).map_err(|e| e.to_string())?);
+            }
+            'R' => {
+                let pattern = value.to_str().ok_or("--regex must be UTF-8")?;
+                self.walk.filter.regex = Some(Regex::new(pattern).map_err(|e| e.to_string())?);
+            }
+            'L' => self.walk.skip_links = true,
             'j' => {
                 self.threads = usize::try_from(number(value)?)
                     .ok()
@@ -150,20 +248,24 @@ impl Common {
         }
     }
 
-    /// With `-r`, replaces directories in `paths` by the files under them,
-    /// reporting unreadable ones if `-v` is set. Call after
-    /// [`Common::start_threads`], as the search is parallel.
-    pub fn expand(&self, paths: Vec<PathBuf>) -> Vec<PathBuf> {
-        if !self.recursive {
-            return paths;
+    /// Lists and examines the files named by `paths`, reporting unreadable
+    /// directories if `-v` is set. Call after [`Common::start_threads`], as the
+    /// search is parallel.
+    pub fn list(&mut self, paths: Vec<PathBuf>) -> Result<walk::Listing, String> {
+        if !self.globs.is_empty() {
+            let mut set = GlobSetBuilder::new();
+            self.globs.drain(..).for_each(|glob| {
+                set.add(glob);
+            });
+            self.walk.filter.names = Some(set.build().map_err(|e| e.to_string())?);
         }
-        let found = walk::expand(paths);
+        let listing = walk::list(paths, &self.walk);
         if self.verbose {
-            for (path, error) in &found.errors {
+            for (path, error) in &listing.errors {
                 eprintln!("Skipping {}, {error}", path.display());
             }
         }
-        found.files
+        Ok(listing)
     }
 
     /// The byte that ends each output record.
@@ -176,11 +278,11 @@ impl Common {
     }
 }
 
-/// The default thread count: four per CPU, at most 32. Threads here spend much
-/// of their time waiting for the disk, and on solid state storage more requests
-/// in flight means more throughput. On a spinning disk use `-j1`.
+/// The default thread count: 16 per CPU, at most 64. These threads mostly wait
+/// for the disk, and on solid state storage more requests in flight means more
+/// throughput. On a spinning disk use `-j1`.
 pub fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_mul(4).min(32))
+    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_mul(16).min(64))
 }
 
 /// Reads terminated paths of any length. Empty records are ignored.
@@ -218,7 +320,7 @@ mod tests {
     #[test]
     fn parses_like_getopt() {
         let (options, operands) =
-            parse(args(&["-2m256", "-s", ",", "-s=", "-", "-x"]), "2m:s:").unwrap();
+            parse(args(&["-2m256", "-s", ",", "-s=", "-", "-x"]), "2m:s:", &[]).unwrap();
         let got: Vec<_> = options
             .iter()
             .map(|o| (o.name, o.value.as_ref().map(|v| v.to_str().unwrap())))
@@ -233,8 +335,29 @@ mod tests {
             ]
         );
         assert_eq!(operands, args(&["-", "-x"]));
-        assert!(parse(args(&["-q"]), "i").is_err());
-        assert!(parse(args(&["-m"]), "m:").is_err());
+        assert!(parse(args(&["-q"]), "i", &[]).is_err());
+        assert!(parse(args(&["-m"]), "m:", &[]).is_err());
+    }
+
+    #[test]
+    fn parses_long_options_and_sizes() {
+        let (options, operands) = parse(
+            args(&["--min=2k", "--name", "*.c", "--null", "d"]),
+            "",
+            LONG,
+        )
+        .unwrap();
+        let letters: Vec<char> = options.iter().map(|o| o.name).collect();
+        assert_eq!(letters, ['A', 'G', '0']);
+        assert_eq!(operands, args(&["d"]));
+        assert!(parse(args(&["--null=1"]), "", LONG).is_err());
+        assert!(parse(args(&["-A"]), "", LONG).is_err());
+        for (text, bytes) in [("7", 7), ("2k", 2000), ("2KB", 2000), ("3MiB", 3 << 20)] {
+            assert_eq!(size(OsStr::new(text)), Ok(bytes), "{text}");
+        }
+        for text in ["", "k", "1x", "1iB", "99999999T"] {
+            assert!(size(OsStr::new(text)).is_err(), "{text}");
+        }
     }
 
     #[test]

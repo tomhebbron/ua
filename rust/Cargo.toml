@@ -7,10 +7,15 @@ license = "MPL-1.1 OR GPL-2.0-or-later"
 
 [dependencies]
 blake3 = "1"
+globset = "0.4.22"
 md-5 = "0.10"
 rayon = "1"
+regex = "1.13.2"
 
 [profile.release]
 lto = "fat"
 codegen-units = 1
 strip = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.7", features = ["fs"] }

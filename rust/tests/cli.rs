@@ -254,3 +254,209 @@ fn searches_very_deep_trees() {
     fs::write(deep.join("two"), "x").unwrap();
     assert_eq!(dir.stdout(UA, &["-r", "d"]).split(' ').count(), 2);
 }
+
+#[test]
+fn filters_by_size_name_and_depth() {
+    let dir = Dir::new();
+    fs::create_dir_all(dir.0.join("t/sub")).unwrap();
+    dir.file("t/a.jpg", "12345").file("t/b.jpg", "12345");
+    dir.file("t/c.txt", "12345").file("t/sub/d.jpg", "12345");
+    dir.file("t/e1", "").file("t/e2", "");
+    let run = |args: &[&str]| {
+        let mut all = vec!["-r"];
+        all.extend_from_slice(args);
+        all.push("t");
+        dir.stdout(UA, &all)
+    };
+    assert_eq!(
+        run(&["--no-empty"]),
+        "t/a.jpg t/b.jpg t/c.txt t/sub/d.jpg\n"
+    );
+    assert_eq!(run(&["--max", "0"]), "t/e1 t/e2\n");
+    assert_eq!(
+        run(&["--min=5", "--max=5", "--depth=1"]),
+        "t/a.jpg t/b.jpg t/c.txt\n"
+    );
+    assert_eq!(run(&["--name", "*.jpg"]), "t/a.jpg t/b.jpg t/sub/d.jpg\n");
+    assert_eq!(run(&["--regex", "^[bc]\\."]), "t/b.jpg t/c.txt\n");
+    assert_eq!(run(&["--depth", "0"]), "");
+}
+
+#[test]
+fn overlapping_directories_do_not_make_duplicates() {
+    let dir = Dir::new();
+    fs::create_dir_all(dir.0.join("t/sub")).unwrap();
+    dir.file("t/sub/only", "x");
+    assert_eq!(dir.stdout(UA, &["-r", "t", "t/sub", "./t", "t/"]), "");
+    assert_eq!(dir.stdout(UA, &["-r", "t/sub", "t"]), "");
+}
+
+#[test]
+fn hard_links_can_be_counted_once() {
+    let dir = Dir::new();
+    dir.file("a", "x").file("c", "x");
+    fs::hard_link(dir.0.join("a"), dir.0.join("b")).unwrap();
+    assert_eq!(dir.stdout(UA, &["a", "b", "c"]), "a b c\n");
+    assert_eq!(dir.stdout(UA, &["--skip-links", "a", "b", "c"]), "a c\n");
+}
+
+#[test]
+fn selects_by_number_of_copies() {
+    let dir = Dir::new();
+    for (name, data) in [
+        ("a", "1"),
+        ("b", "2"),
+        ("c", "2"),
+        ("d", "333"),
+        ("e", "333"),
+        ("f", "333"),
+    ] {
+        dir.file(name, data);
+    }
+    let run = |args: &[&str]| {
+        let mut all = args.to_vec();
+        all.extend_from_slice(&["a", "b", "c", "d", "e", "f", "missing"]);
+        dir.stdout(UA, &all)
+    };
+    assert_eq!(run(&["--unique"]), "a\n");
+    assert_eq!(run(&["--more-than", "2"]), "d e f\n");
+    assert_eq!(run(&["--fewer-than", "3"]), "a\nb c\n");
+    assert_eq!(
+        dir.run(UA, &["-p", "--unique", "a"], "").status.code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn writes_other_formats() {
+    let dir = Dir::new();
+    dir.file("a,\"1", "x").file("b", "x");
+    let run = |format| dir.stdout(UA, &["--format", format, "a,\"1", "b"]);
+    assert_eq!(run("fdupes"), "a,\"1\nb\n\n");
+    assert_eq!(run("json"), "[\n {\"files\":[\"a,\\\"1\",\"b\"]}\n]\n");
+    assert_eq!(run("ndjson"), "{\"files\":[\"a,\\\"1\",\"b\"]}\n");
+    assert_eq!(run("csv"), "set,path\n1,\"a,\"\"1\"\n1,b\n");
+    assert_eq!(dir.stdout(UA, &["--format=json"]), "[\n]\n");
+    assert_eq!(
+        dir.run(UA, &["--format", "xml", "b"], "").status.code(),
+        Some(1)
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn json_keeps_names_that_are_not_utf8() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = Dir::new();
+    dir.file("a", "x");
+    fs::write(dir.0.join(std::ffi::OsStr::from_bytes(b"\xff")), "x").unwrap();
+    assert_eq!(
+        dir.stdout(UA, &["-r", "--format", "ndjson", "."]),
+        "{\"files\":[\"./a\",{\"bytes\":[46,47,255]}]}\n"
+    );
+}
+
+/// A small seeded generator, so that failures can be repeated.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: u64) -> u64 {
+        // xorshift64*
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) % n
+    }
+}
+
+/// Random files built from a few pieces, so that equality under `-i`, `-w` and
+/// `-m` happens often, compared under random options with the obvious answer.
+#[test]
+fn random_trees_agree_with_brute_force() {
+    let pieces: [&[u8]; 6] = [b"a", b"A", b" ", b"\n", b"b", b"cccccccc"];
+    for seed in 1..=40 {
+        let mut random = Random(seed);
+        let dir = Dir::new();
+        let (ignore_case, ignore_space) = (random.below(2) == 1, random.below(2) == 1);
+        let limit = [0, 0, 3, 5000][random.below(4) as usize];
+        let two_stage = limit > 0 && random.below(2) == 1;
+        let verify = random.below(2) == 1;
+        let long = [1u64, 1, 700, 20_000][random.below(4) as usize];
+
+        let mut names = Vec::new();
+        let mut contents: Vec<Vec<u8>> = Vec::new();
+        for i in 0..40 {
+            let data = match contents.len() {
+                n if n > 0 && random.below(3) == 0 => {
+                    contents[random.below(n as u64) as usize].clone()
+                }
+                _ => {
+                    let mut data = vec![b'a'; [0, long][random.below(2) as usize] as usize * 8];
+                    for _ in 0..random.below(4) {
+                        data.extend_from_slice(pieces[random.below(6) as usize]);
+                    }
+                    data
+                }
+            };
+            names.push(format!("f{i:02}"));
+            dir.file(&names[i], &data);
+            contents.push(data);
+        }
+
+        let normal: Vec<Vec<u8>> = contents
+            .iter()
+            .map(|data| {
+                let mut out: Vec<u8> = data
+                    .iter()
+                    .filter(|b| !(ignore_space && b" \t\r\n".contains(b)))
+                    .map(|b| {
+                        if ignore_case {
+                            b.to_ascii_lowercase()
+                        } else {
+                            *b
+                        }
+                    })
+                    .collect();
+                if limit > 0 && !two_stage {
+                    out.truncate(limit);
+                }
+                out
+            })
+            .collect();
+        let mut expected = String::new();
+        for (i, data) in normal.iter().enumerate() {
+            if normal[..i].contains(data) {
+                continue;
+            }
+            let set: Vec<&str> = (i..normal.len())
+                .filter(|&j| normal[j] == *data)
+                .map(|j| names[j].as_str())
+                .collect();
+            if set.len() > 1 {
+                expected.push_str(&set.join(" "));
+                expected.push('\n');
+            }
+        }
+
+        let mut args: Vec<String> = Vec::new();
+        if ignore_case {
+            args.push("-i".into());
+        }
+        if ignore_space {
+            args.push("-w".into());
+        }
+        if limit > 0 {
+            args.push(format!("-m{limit}"));
+        }
+        if two_stage {
+            args.push("-2".into());
+        }
+        if verify {
+            args.push("--verify".into());
+        }
+        let flags = args.join(" ");
+        args.extend(names.iter().cloned());
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        assert_eq!(dir.stdout(UA, &args), expected, "seed {seed}: {flags}");
+    }
+}

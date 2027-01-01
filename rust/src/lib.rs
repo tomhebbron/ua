@@ -9,7 +9,10 @@
 //!
 //! | module       | responsibility                                          |
 //! |--------------|---------------------------------------------------------|
-//! | [`walk`]     | listing the files under directories (`-r`)              |
+//! | [`walk`]     | listing and examining files, searching directories      |
+//! | [`filter`]   | choosing files by size and name                         |
+//! | [`output`]   | text, `fdupes`, JSON and CSV formats                    |
+//! | [`sys`]      | read-ahead hints to the kernel                          |
 //! | [`content`]  | what "the contents of a file" means (`-i`, `-w`, `-m`)  |
 //! | [`compare`]  | are two files the same? (early exit, no hashing)        |
 //! | [`digest`]   | hashing a file's contents                               |
@@ -37,5 +40,9 @@ pub mod cli;
 pub mod compare;
 pub mod content;
 pub mod digest;
+pub mod filter;
 pub mod finder;
+pub mod output;
+mod schedule;
+pub mod sys;
 pub mod walk;

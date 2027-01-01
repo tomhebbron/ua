@@ -18,21 +18,23 @@
 //! the same inode (and repeated paths) are read once.
 
 use std::collections::HashMap;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::compare::files_equal;
+use crate::compare::streams_equal;
 use crate::content::{Content, Normalise};
 use crate::digest::{digest, seek_to_tail, Algorithm, Digest};
+use crate::schedule;
+use crate::sys::{self, Access};
+use crate::walk::Meta;
 
 /// Default number of bytes hashed by the head and tail stages.
 pub const DEFAULT_SAMPLE: u64 = 4096;
 
 /// Files must be this many samples long before the tail is worth a seek.
-const TAIL_THRESHOLD: u64 = 32;
+const TAIL_THRESHOLD: u64 = 16;
 
 /// What to look for, and how.
 #[derive(Clone, Debug)]
@@ -48,6 +50,9 @@ pub struct Config {
     pub sample: u64,
     /// Report the MD5 of each set's content in [`Set::digest`].
     pub md5: bool,
+    /// Compare the members of every set byte by byte before reporting it, so
+    /// that the result does not rest on a hash.
+    pub verify: bool,
 }
 
 impl Default for Config {
@@ -58,6 +63,7 @@ impl Default for Config {
             by_size: true,
             sample: DEFAULT_SAMPLE,
             md5: false,
+            verify: false,
         }
     }
 }
@@ -87,33 +93,6 @@ pub struct Report {
     pub sets: Vec<Set>,
     /// Unreadable files, in no particular order. They belong to no set.
     pub skipped: Vec<Skipped>,
-}
-
-/// Facts about one input file.
-#[derive(Clone, Copy, Debug)]
-struct Meta {
-    size: u64,
-    /// Files with equal identity are the same file on disk.
-    identity: (u64, u64),
-}
-
-fn stat(path: &Path, index: usize) -> io::Result<Meta> {
-    let meta = fs::metadata(path)?;
-    if !meta.is_file() {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Not a file"));
-    }
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        let _ = index;
-        (meta.dev(), meta.ino())
-    };
-    #[cfg(not(unix))]
-    let identity = (0, index as u64);
-    Ok(Meta {
-        size: meta.len(),
-        identity,
-    })
 }
 
 /// Candidates that have not yet been told apart.
@@ -156,6 +135,13 @@ impl Finder<'_> {
         self.files[index].expect("only stat-able files are grouped")
     }
 
+    /// Where unknown, each input is taken to be a file of its own.
+    fn identity(&self, index: usize) -> (u64, u64) {
+        self.meta(index)
+            .identity
+            .unwrap_or((u64::MAX, index as u64))
+    }
+
     /// Splits every selected group by `key`, reading in parallel.
     fn refine<F>(
         &mut self,
@@ -178,7 +164,7 @@ impl Finder<'_> {
         for (group, g) in chosen.iter().enumerate() {
             let mut seen = HashMap::new();
             for &index in &g.members {
-                let job = *seen.entry(self.meta(index).identity).or_insert_with(|| {
+                let job = *seen.entry(self.identity(index)).or_insert_with(|| {
                     jobs.push(Job {
                         group,
                         links: Vec::new(),
@@ -189,13 +175,9 @@ impl Finder<'_> {
             }
         }
         // Reading in inode order roughly follows disk layout.
-        jobs.sort_unstable_by_key(|job| self.meta(job.links[0]).identity);
+        jobs.sort_unstable_by_key(|job| self.identity(job.links[0]));
 
-        let results: Vec<io::Result<Key>> = jobs
-            .par_iter()
-            .with_max_len(1)
-            .map(|job| key(&self.paths[job.links[0]]))
-            .collect();
+        let results = schedule::map(&jobs, |job| key(&self.paths[job.links[0]]));
 
         let mut keyed = Vec::new();
         for (job, result) in jobs.into_iter().zip(results) {
@@ -235,40 +217,88 @@ impl Finder<'_> {
             .into_iter()
             .partition(|g| !g.proven && g.members.len() == 2);
 
-        let results: Vec<_> = pairs
-            .par_iter()
-            .with_max_len(1)
-            .map(|g| {
-                let (a, b) = (g.members[0], g.members[1]);
-                let (path_a, path_b) = (&self.paths[a], &self.paths[b]);
-                let outcome = if self.meta(a).identity == self.meta(b).identity {
-                    fs::File::open(path_a).map(|_| true)
-                } else {
-                    files_equal(path_a, path_b, self.config.normalise, self.config.limit)
-                };
-                outcome.map_err(|error| {
-                    // Say which of the two was at fault.
-                    let culprit = if fs::File::open(path_a).is_err() {
-                        a
-                    } else {
-                        b
-                    };
-                    Skipped {
-                        index: culprit,
-                        error,
-                    }
-                })
-            })
-            .collect();
+        let results = schedule::map(&pairs, |g| self.equal(g.members[0], g.members[1]));
 
         for (group, result) in pairs.into_iter().zip(results) {
             match result {
                 Ok(true) => done.push(group),
                 Ok(false) => {}
-                Err(skipped) => self.skipped.push(skipped),
+                Err(skipped) => self.skipped.extend(skipped),
             }
         }
         done
+    }
+
+    /// Byte for byte comparison. On failure, says which files are at fault: if
+    /// that cannot be told, both.
+    fn equal(&self, a: usize, b: usize) -> Result<bool, Vec<Skipped>> {
+        let open = |index: usize| sys::open(&self.paths[index], Access::Whole);
+        let compare = || -> io::Result<bool> {
+            if self.identity(a) == self.identity(b) {
+                return open(a).map(|_| true);
+            }
+            let Config {
+                normalise, limit, ..
+            } = *self.config;
+            streams_equal(
+                &mut Content::new(open(a)?, normalise, limit),
+                &mut Content::new(open(b)?, normalise, limit),
+            )
+        };
+        compare().map_err(|error| {
+            let mut culprits: Vec<usize> =
+                [a, b].into_iter().filter(|&i| open(i).is_err()).collect();
+            if culprits.is_empty() {
+                culprits = vec![a, b];
+            }
+            culprits
+                .into_iter()
+                .map(|index| Skipped {
+                    index,
+                    error: io::Error::new(error.kind(), error.to_string()),
+                })
+                .collect()
+        })
+    }
+
+    /// Splits each group into classes of files proven equal by comparison.
+    fn verify(&mut self, groups: Vec<Group>) -> Vec<Group> {
+        let outcomes: Vec<(Vec<Group>, Vec<Skipped>)> = groups
+            .into_par_iter()
+            .map(|group| {
+                let mut classes = Vec::new();
+                let mut skipped = Vec::new();
+                let mut rest = group.members;
+                while let Some((&first, others)) = rest.split_first() {
+                    let mut class = vec![first];
+                    let mut different = Vec::new();
+                    for &other in others {
+                        match self.equal(first, other) {
+                            Ok(true) => class.push(other),
+                            Ok(false) => different.push(other),
+                            Err(failed) => {
+                                skipped.extend(failed.into_iter().filter(|s| s.index != first));
+                            }
+                        }
+                    }
+                    if class.len() > 1 {
+                        classes.push(Group {
+                            members: class,
+                            proven: true,
+                            digest: group.digest,
+                        });
+                    }
+                    rest = different;
+                }
+                (classes, skipped)
+            })
+            .collect();
+        let mut verified = Vec::new();
+        for (classes, skipped) in outcomes {
+            verified.extend(classes);
+            self.skipped.extend(skipped);
+        }
+        verified
     }
 }
 
@@ -276,15 +306,20 @@ impl Finder<'_> {
 ///
 /// Runs on the current rayon thread pool.
 pub fn find(paths: &[PathBuf], config: &Config) -> Report {
+    let metas = paths.par_iter().map(|path| Meta::of(path)).collect();
+    find_listed(paths, metas, config)
+}
+
+/// Like [`find`], for files already examined, as by [`crate::walk::list`].
+///
+/// # Panics
+///
+/// If `metas` is not as long as `paths`.
+pub fn find_listed(paths: &[PathBuf], metas: Vec<io::Result<Meta>>, config: &Config) -> Report {
+    assert_eq!(paths.len(), metas.len());
     let normalise = config.normalise;
     let limit = config.limit;
     let by_size = config.by_size && !normalise.ignore_space && limit.is_none();
-
-    let stats: Vec<_> = paths
-        .par_iter()
-        .enumerate()
-        .map(|(index, path)| stat(path, index))
-        .collect();
 
     let mut finder = Finder {
         paths,
@@ -293,7 +328,7 @@ pub fn find(paths: &[PathBuf], config: &Config) -> Report {
         skipped: Vec::new(),
     };
     let mut sizes: HashMap<u64, Vec<usize>> = HashMap::new();
-    for (index, result) in stats.into_iter().enumerate() {
+    for (index, result) in metas.into_iter().enumerate() {
         match result {
             Ok(meta) => {
                 let size = if by_size { meta.size } else { 0 };
@@ -322,7 +357,8 @@ pub fn find(paths: &[PathBuf], config: &Config) -> Report {
         _ => sample.saturating_add(1),
     };
     groups = finder.refine(groups, worth_hashing, |path| {
-        let mut content = Content::open(path, normalise, Some(head_limit))?;
+        let file = sys::open(path, Access::Sample)?;
+        let mut content = Content::new(file, normalise, Some(head_limit));
         let (digest, length) = digest(&mut content, Algorithm::Blake3)?;
         let complete = length < head_limit || Some(head_limit) == limit;
         Ok(Key { digest, complete })
@@ -340,7 +376,7 @@ pub fn find(paths: &[PathBuf], config: &Config) -> Report {
             groups,
             |g| worth_hashing(g) && sizes[g.members[0]] > large,
             |path| {
-                let mut file = fs::File::open(path)?;
+                let mut file = sys::open(path, Access::Sample)?;
                 seek_to_tail(&mut file, sample)?;
                 let mut content = Content::new(file, normalise, None);
                 let (digest, _) = digest(&mut content, Algorithm::Blake3)?;
@@ -367,13 +403,17 @@ pub fn find(paths: &[PathBuf], config: &Config) -> Report {
         Algorithm::Blake3
     };
     groups = finder.refine(groups, worth_hashing, |path| {
-        let mut content = Content::open(path, normalise, limit)?;
+        let file = sys::open(path, Access::Whole)?;
+        let mut content = Content::new(file, normalise, limit);
         let (digest, _) = digest(&mut content, algorithm)?;
         Ok(Key {
             digest,
             complete: true,
         })
     });
+    if config.verify {
+        groups = finder.verify(groups);
+    }
 
     let mut sets: Vec<Set> = groups
         .into_iter()

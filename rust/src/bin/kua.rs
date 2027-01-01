@@ -2,13 +2,14 @@
 //! given one.
 
 use std::io::{self, BufWriter, ErrorKind, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rayon::prelude::*;
 
 use ua::cli::{self, Common};
 use ua::compare::files_equal;
+use ua::walk::Meta;
 
 const HELP: &str = "\
 kua [OPTION]... -f <file> [FILE]...
@@ -16,12 +17,14 @@ kua [OPTION]... -f <file> [FILE]...
 where OPTION is
   -f <file>:  file to compare to
   -r:         search directories (symbolic links in them are not followed)
+  --depth <n>, --min <size>, --max <size>, --no-empty, --name <glob>,
+  --regex <re>, --skip-links: choose files, as for ua
   -i:         ignore case
   -w:         ignore white space
   -n:         do not compare file sizes first
   -v:         verbose output (prints stuff to stderr), verbose help
   -0:         NUL terminated input and output
-  -j <n>:     number of threads (default: 4 per CPU, max 32)
+  -j <n>:     number of threads (default: 16 per CPU, max 64)
   -b <bsize>: accepted for compatibility, has no effect
   -h:         this help (-vh more verbose help)
   -           read file names from stdin
@@ -46,7 +49,7 @@ struct Args {
 
 fn arguments() -> Result<Option<Args>, String> {
     let spec = format!("{}f:h", Common::SPEC);
-    let (options, operands) = cli::parse(std::env::args_os().skip(1), &spec)?;
+    let (options, operands) = cli::parse(std::env::args_os().skip(1), &spec, cli::LONG)?;
 
     let mut common = Common::default();
     let mut reference = None;
@@ -55,6 +58,10 @@ fn arguments() -> Result<Option<Args>, String> {
             continue;
         }
         match opt.name {
+            'Z' => {
+                println!("kua {}", env!("CARGO_PKG_VERSION"));
+                return Ok(None);
+            }
             'f' => reference = opt.value.map(PathBuf::from),
             _ => {
                 let more = if common.verbose { VERBOSE_HELP } else { "" };
@@ -72,40 +79,39 @@ fn arguments() -> Result<Option<Args>, String> {
     }))
 }
 
-fn regular_file_size(path: &Path) -> io::Result<u64> {
-    let meta = std::fs::metadata(path)?;
-    if meta.is_file() {
-        Ok(meta.len())
-    } else {
-        Err(io::Error::new(ErrorKind::InvalidInput, "Not a file"))
-    }
-}
-
 fn run(args: Args) -> Result<(), String> {
     let Args {
-        common,
+        mut common,
         reference,
         paths,
     } = args;
     common.start_threads()?;
-    let paths = common.expand(paths);
+    let listing = common.list(paths)?;
 
     let fail = |e: io::Error| format!("{}: {e}", reference.display());
-    let size = regular_file_size(&reference).map_err(fail)?;
+    let size = Meta::of(&reference).map_err(fail)?.size;
     std::fs::File::open(&reference).map_err(fail)?;
     // Removing white space changes lengths, so sizes say nothing.
     let by_size = !common.ignore_size && !common.normalise.ignore_space;
 
-    let matches = |path: &PathBuf| -> io::Result<bool> {
-        if regular_file_size(path)? != size && by_size {
+    let matches = |(path, meta): (&PathBuf, &io::Result<Meta>)| -> io::Result<bool> {
+        let meta = meta
+            .as_ref()
+            .map_err(|e| io::Error::new(e.kind(), e.to_string()))?;
+        if meta.size != size && by_size {
             return Ok(false);
         }
         files_equal(&reference, path, common.normalise, None)
     };
 
     let mut out = BufWriter::new(io::stdout().lock());
-    for batch in paths.chunks(BATCH) {
-        let results: Vec<_> = batch.par_iter().with_max_len(1).map(matches).collect();
+    for (batch, metas) in listing.paths.chunks(BATCH).zip(listing.metas.chunks(BATCH)) {
+        let results: Vec<_> = batch
+            .par_iter()
+            .zip(metas)
+            .with_max_len(1)
+            .map(matches)
+            .collect();
         for (path, result) in batch.iter().zip(results) {
             let written = match result {
                 Ok(true) => out

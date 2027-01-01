@@ -150,7 +150,7 @@ impl Finder<'_> {
         key: F,
     ) -> Vec<Group>
     where
-        F: Fn(&Path) -> io::Result<Key> + Sync,
+        F: Fn(&Path, u64) -> io::Result<Key> + Sync,
     {
         let (chosen, mut done): (Vec<_>, Vec<_>) =
             groups.into_iter().partition(|g| !g.proven && select(g));
@@ -177,7 +177,10 @@ impl Finder<'_> {
         // Reading in inode order roughly follows disk layout.
         jobs.sort_unstable_by_key(|job| self.identity(job.links[0]));
 
-        let results = schedule::map(&jobs, |job| key(&self.paths[job.links[0]]));
+        let results = schedule::map(&jobs, |job| {
+            let index = job.links[0];
+            key(&self.paths[index], self.meta(index).size)
+        });
 
         let mut keyed = Vec::new();
         for (job, result) in jobs.into_iter().zip(results) {
@@ -347,22 +350,29 @@ pub fn find_listed(paths: &[PathBuf], metas: Vec<io::Result<Meta>>, config: &Con
         .map(Group::new)
         .collect();
 
-    // A pair is cheaper to compare than to sample, unless its hash is wanted.
+    // A pair is cheaper to compare than to hash in full, unless its hash is
+    // wanted. It is still sampled first: most pairs that differ do so early,
+    // and a comparison would have read far more than a sample to find out.
     let worth_hashing = |g: &Group| config.md5 || g.members.len() > 2;
 
-    // Head stage. One byte beyond the sample shows whether the file ended.
+    // Head stage. Exactly one sample is read: a byte more would cost a second
+    // page for every file.
     let sample = config.sample.max(1);
-    let head_limit = match limit {
-        Some(limit) if limit <= sample => limit,
-        _ => sample.saturating_add(1),
-    };
-    groups = finder.refine(groups, worth_hashing, |path| {
-        let file = sys::open(path, Access::Sample)?;
-        let mut content = Content::new(file, normalise, Some(head_limit));
-        let (digest, length) = digest(&mut content, Algorithm::Blake3)?;
-        let complete = length < head_limit || Some(head_limit) == limit;
-        Ok(Key { digest, complete })
-    });
+    let head_limit = limit.map_or(sample, |limit| limit.min(sample));
+    groups = finder.refine(
+        groups,
+        |_| true,
+        |path, size| {
+            let file = sys::open(path, Access::Sample)?;
+            let mut content = Content::new(file, normalise, Some(head_limit));
+            let (digest, length) = digest(&mut content, Algorithm::Blake3)?;
+            // Whether that was all of the content that matters.
+            let complete = length < head_limit
+                || Some(head_limit) == limit
+                || (!normalise.ignore_space && size == length);
+            Ok(Key { digest, complete })
+        },
+    );
 
     // Tail stage. Offsets only line up when content is the raw bytes.
     if by_size {
@@ -374,8 +384,8 @@ pub fn find_listed(paths: &[PathBuf], metas: Vec<io::Result<Meta>>, config: &Con
             .collect();
         groups = finder.refine(
             groups,
-            |g| worth_hashing(g) && sizes[g.members[0]] > large,
-            |path| {
+            |g| sizes[g.members[0]] > large,
+            |path, _| {
                 let mut file = sys::open(path, Access::Sample)?;
                 seek_to_tail(&mut file, sample)?;
                 let mut content = Content::new(file, normalise, None);
@@ -402,7 +412,7 @@ pub fn find_listed(paths: &[PathBuf], metas: Vec<io::Result<Meta>>, config: &Con
     } else {
         Algorithm::Blake3
     };
-    groups = finder.refine(groups, worth_hashing, |path| {
+    groups = finder.refine(groups, worth_hashing, |path, _| {
         let file = sys::open(path, Access::Whole)?;
         let mut content = Content::new(file, normalise, limit);
         let (digest, _) = digest(&mut content, algorithm)?;

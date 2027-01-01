@@ -41,7 +41,7 @@ What to report
   -0, --null            NUL terminated input and output
 
 Other
-  -j, --threads <n>     number of threads (default: 16 per CPU, max 64)
+  -j, --threads <n>     number of threads (default: 32 per CPU, max 128)
   -b <bsize>            accepted for compatibility, has no effect
   -v, --verbose         report skipped files on stderr; with -h, more help
   -h, --help            this help

@@ -460,3 +460,18 @@ fn random_trees_agree_with_brute_force() {
         assert_eq!(dir.stdout(UA, &args), expected, "seed {seed}: {flags}");
     }
 }
+
+/// With few file descriptors and many threads asked for, nothing may go missing.
+#[cfg(unix)]
+#[test]
+fn survives_a_low_open_file_limit() {
+    let dir = Dir::new();
+    fs::create_dir(dir.0.join("t")).unwrap();
+    for i in 0..600 {
+        dir.file(&format!("t/{i}"), vec![b'x'; 9000]);
+    }
+    let script = format!("ulimit -n 40 && exec {UA} -j512 -r --format fdupes t");
+    let out = dir.run("sh", &["-c", &script], "");
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap().lines().count(), 601);
+}

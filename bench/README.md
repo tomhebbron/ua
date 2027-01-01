@@ -25,3 +25,9 @@ python3 bench.py corpus --ua ../rust/target/release/ua --cold
 ```bash
 python3 bench.py corpus --ua ../rust/target/release/ua
 ```
+
+The small-file corpus is the same command with
+`--out small --seed 3 --files 300000 --size-dist small`.
+
+The other programs are the released versions: `cargo install fclones yadf ddh
+dupe-krill fddf`, and `jdupes` from the distribution.

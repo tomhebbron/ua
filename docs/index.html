@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ua: find identical files</title>
+<meta name="description" content="A fast, careful duplicate file finder written in Rust.">
+<style>
+:root { --bg:#fbfaf7; --fg:#1d1c1a; --soft:#6a665e; --line:#e2ded5; --accent:#9a3b12; --code:#f1eee7; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg:#161513; --fg:#eae7e0; --soft:#a29d93; --line:#33312c; --accent:#ee9566; --code:#211f1c; }
+}
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif; }
+main, header, footer { max-width:46rem; margin:0 auto; padding:0 1.25rem; }
+header { padding-top:3.5rem; }
+h1 { font:700 4.5rem/1 ui-monospace,SFMono-Regular,Menlo,monospace; margin:0; color:var(--accent); }
+h2 { margin:3rem 0 .5rem; font-size:1.35rem; border-top:1px solid var(--line); padding-top:1.5rem; }
+h3 { margin:1.75rem 0 .25rem; font-size:1.05rem; }
+.lede { font-size:1.35rem; line-height:1.4; margin:.75rem 0; }
+.soft { color:var(--soft); }
+nav { display:flex; flex-wrap:wrap; gap:0 1.1rem; }
+a { color:var(--accent); }
+code, pre { font:.88em ui-monospace,SFMono-Regular,Menlo,monospace; background:var(--code); border-radius:4px; }
+code { padding:.1em .3em; }
+pre { padding:.9rem 1rem; overflow-x:auto; }
+pre code { padding:0; background:none; font-size:1em; }
+.scroll { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:.93rem; margin:.75rem 0; font-variant-numeric:tabular-nums; }
+th, td { text-align:left; padding:.35rem .6rem .35rem 0; border-bottom:1px solid var(--line); vertical-align:top; }
+.num th:not(:first-child), .num td:not(:first-child) { text-align:right; }
+tr.ua td { font-weight:700; color:var(--accent); }
+ol li, ul li { margin:.3rem 0; }
+footer { margin-top:3rem; padding-bottom:3rem; font-size:.9rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ua</h1>
+  <p class="lede">Find identical files. Quickly, and carefully enough to trust the answer.</p>
+  <p class="soft">From the Hungarian <em>ugyanaz</em>, "the same". Written in Rust. Developed and measured on Linux.</p>
+  <nav><a href="#start">Get started</a><a href="#speed">Speed</a><a href="#trust">Reliability</a><a href="#how">How it works</a><a href="#lineage">Lineage</a><a href="https://github.com/tomhebbron/ua">Source</a></nav>
+</header>
+<main>
+
+<h2 id="start">Get started</h2>
+<p>With <a href="https://rustup.rs">Rust installed</a>:</p>
+<pre><code>cargo install --git https://github.com/tomhebbron/ua ua</code></pre>
+<p>Find duplicates under a directory. Each output line is one set of identical files.</p>
+<pre><code>ua -r ~/Pictures</code></pre>
+<p><code>ua</code> only reads. It never deletes, links or changes a file; what to do with the sets is up to you.</p>
+
+<h3>Common jobs</h3>
+<div class="scroll"><table>
+<tr><th>To</th><th>Run</th></tr>
+<tr><td>Compare only large JPEGs</td><td><code>ua -r --min 1MiB --name '*.jpg' .</code></td></tr>
+<tr><td>Get JSON for another program</td><td><code>ua -r --format json .</code></td></tr>
+<tr><td>Handle any file name safely in a pipeline</td><td><code>ua -r0 . | xargs -0 ...</code></td></tr>
+<tr><td>List files that have no copy</td><td><code>ua -r --unique .</code></td></tr>
+<tr><td>Find files kept four or more times</td><td><code>ua -r --more-than 3 .</code></td></tr>
+<tr><td>Ignore case and white space in source code</td><td><code>ua -r -iw --name '*.h' .</code></td></tr>
+<tr><td>Take the file list from <code>find</code></td><td><code>find . -newer stamp -type f | ua -</code></td></tr>
+<tr><td>Find copies of one file</td><td><code>kua -r -f photo.jpg ~</code></td></tr>
+</table></div>
+
+<h3>Options</h3>
+<div class="scroll"><table>
+<tr><th>Option</th><th>Effect</th></tr>
+<tr><td><code>-r</code>, <code>--depth n</code></td><td>search directories, optionally only n levels; symbolic links inside them are not followed</td></tr>
+<tr><td><code>--min</code>, <code>--max</code>, <code>--no-empty</code></td><td>choose by size (<code>10k</code>, <code>1MiB</code>)</td></tr>
+<tr><td><code>--name</code>, <code>--regex</code></td><td>choose by file name</td></tr>
+<tr><td><code>--skip-links</code></td><td>count a hard linked file once</td></tr>
+<tr><td><code>-i</code>, <code>-w</code></td><td>ignore case; ignore white space</td></tr>
+<tr><td><code>-m n</code>, <code>-2</code></td><td>compare only the first n bytes; with <code>-2</code>, sample n bytes first and then compare whole files</td></tr>
+<tr><td><code>--verify</code></td><td>confirm every set byte by byte</td></tr>
+<tr><td><code>--unique</code>, <code>--more-than</code>, <code>--fewer-than</code></td><td>choose sets by number of copies</td></tr>
+<tr><td><code>--format</code></td><td><code>text</code>, <code>fdupes</code>, <code>json</code>, <code>ndjson</code> or <code>csv</code></td></tr>
+<tr><td><code>-s sep</code>, <code>-p</code>, <code>-0</code></td><td>separator; print MD5; NUL terminated input and output</td></tr>
+<tr><td><code>-j n</code></td><td>threads; use <code>-j1</code> on a spinning disk</td></tr>
+</table></div>
+
+<h2 id="speed">Speed</h2>
+<p><code>ua</code> was timed against other duplicate finders on <a href="https://github.com/jRimbault/yadf">yadf's</a> own test data, made by its seeded generator. In these runs it is first or level from a cold cache, which is the usual case for a large scan. From a warm cache it leads on small files and is about 10% behind the fastest on mixed sizes.</p>
+<h3>Mixed sizes: 150,000 files, 27.6 GB</h3>
+<div class="scroll"><table class="num"><tr><th>Program</th><th>Cold cache, s</th><th>Warm cache, s</th><th>Peak memory, MiB</th></tr>
+<tr class="ua"><td>ua 2.0.0</td><td>3.57</td><td>0.93</td><td>94</td></tr>
+<tr><td>yadf 1.5.2, 64 I/O threads</td><td>3.83</td><td>0.85</td><td>72</td></tr>
+<tr><td>yadf 1.5.2</td><td>4.45</td><td>0.93</td><td>48</td></tr>
+<tr><td>ddh 0.13.0</td><td>8.68</td><td>1.97</td><td>215</td></tr>
+<tr><td>fddf 1.7.0</td><td>9.05</td><td>0.85</td><td>53</td></tr>
+<tr><td>dupe-krill 1.5.0</td><td>17.32</td><td>4.99</td><td>165</td></tr>
+<tr><td>jdupes 1.27.3</td><td>18.59</td><td>3.66</td><td>33</td></tr>
+<tr><td>fclones 0.35.0</td><td>23.30</td><td>4.72</td><td>41</td></tr>
+</table></div>
+<h3>Small files: 300,000 files, 1.8 GB</h3>
+<div class="scroll"><table class="num"><tr><th>Program</th><th>Cold cache, s</th><th>Warm cache, s</th><th>Peak memory, MiB</th></tr>
+<tr class="ua"><td>ua 2.0.0</td><td>2.67</td><td>1.10</td><td>137</td></tr>
+<tr><td>yadf 1.5.2, 64 I/O threads</td><td>2.69</td><td>1.33</td><td>104</td></tr>
+<tr><td>yadf 1.5.2</td><td>3.14</td><td>1.40</td><td>79</td></tr>
+<tr><td>fddf 1.7.0</td><td>8.19</td><td>1.31</td><td>134</td></tr>
+<tr><td>ddh 0.13.0</td><td>8.55</td><td>2.36</td><td>321</td></tr>
+<tr><td>jdupes 1.27.3</td><td>21.05</td><td>3.02</td><td>65</td></tr>
+<tr><td>dupe-krill 1.5.0</td><td>21.32</td><td>4.90</td><td>143</td></tr>
+<tr><td>fclones 0.35.0</td><td>26.27</td><td>7.81</td><td>89</td></tr>
+</table></div>
+<p class="soft">Median wall time: 5 cold runs, 9 warm, in random order. Measured on 1 January 2027 on a 4-core Intel Xeon virtual machine with 15 GB of memory and a virtual SSD, Ubuntu 24.04, Linux 6.18. Cold means the page cache was dropped before each run.</p>
+<h3>Read these with care</h3>
+<ul>
+<li><code>ua</code>'s thread count was tuned on this machine with these files, which favours it. The other programs ran with their defaults, apart from the extra yadf row.</li>
+<li>Cold times vary by 20% or more between runs, so differences smaller than that between <code>ua</code> and yadf are not meaningful.</li>
+<li>yadf's author reports quite different figures on faster hardware, with fclones much closer. Test on your own disk.</li>
+<li><code>ua</code> uses more memory than yadf.</li>
+<li>Spinning disks have not been measured.</li>
+</ul>
+<p>To repeat the runs, see <a href="https://github.com/tomhebbron/ua/tree/master/bench">bench/</a>.</p>
+
+<h2 id="trust">Reliability</h2>
+<p>A duplicate finder's output is often used to delete things, so a false match matters more than a slow run.</p>
+<ul>
+<li>On the 150,000 file benchmark corpus, <code>ua</code> reports exactly the sets the corpus was built with, and the same sets as yadf and fclones.</li>
+<li>It gives the same sets as the original C++ <code>ua</code> on a few thousand system files under eight option combinations.</li>
+<li>A test generates random trees and random options and checks every answer against a simple exhaustive comparison.</li>
+<li>Files are read normally, not memory mapped, so a file shrinking during a run cannot crash it. Unreadable files are left out and reported with <code>-v</code>.</li>
+<li>Naming a directory twice, or one inside another, does not make files appear as their own duplicates.</li>
+<li><code>ua</code>'s own code contains no <code>unsafe</code>.</li>
+</ul>
+<h3>What it does not promise</h3>
+<ul>
+<li>Sets of three or more large files are matched by a 128-bit BLAKE3 hash. An accidental collision is not a practical concern; use <code>--verify</code> if you want proof by comparison.</li>
+<li>Files that change while <code>ua</code> runs give an answer about no particular moment.</li>
+<li>A file named twice on the command line is listed twice. Check before deleting.</li>
+<li>Spinning disks and network file systems have not been measured. Windows is untested.</li>
+</ul>
+<h3>Fixed since the original</h3>
+<p>The C++ version could report different files as identical with <code>-i</code> or <code>-w</code>, ignored <code>-m</code> for pairs, dropped a final unterminated input line, looped forever on very long paths, and could match a directory with an empty file.</p>
+
+<h2 id="how">How it works</h2>
+<p>Each stage splits the groups of candidates with a more expensive test. A file left alone in its group is never read again.</p>
+<ol>
+<li><strong>Walk</strong> directories in parallel, noting sizes as it goes.</li>
+<li><strong>Size:</strong> files of different lengths differ.</li>
+<li><strong>Head:</strong> hash the first 4 KiB.</li>
+<li><strong>Tail:</strong> for files over 64 KiB, hash the last 4 KiB.</li>
+<li><strong>Content:</strong> compare a pair byte by byte, stopping at the first difference; hash larger groups.</li>
+</ol>
+<p>Every stage reads the files of all groups in parallel, in inode order, and tells the kernel how each file will be read. Hard links are read once.</p>
+
+<h2 id="lineage">Lineage</h2>
+<ol>
+<li><strong>2007.</strong> Istvan T. Hernadvolgyi writes <code>ua</code> and <code>kua</code> in C++ at EU.EDGE LLC.</li>
+<li><strong>Fork.</strong> <a href="https://github.com/tomhebbron/ua">tomhebbron/ua</a> is forked from <a href="https://github.com/euedge/ua">euedge/ua</a>.</li>
+<li><strong>Rewrite.</strong> <code>ua</code> 2 is rewritten in Rust to be as fast as the hardware allows and reliable enough to trust with your files, keeping the original's command line and output.</li>
+</ol>
+<p>Several ideas come from <a href="https://github.com/jRimbault/yadf">yadf</a> by Jacques Rimbault (gathering sizes during the walk, kernel read hints, replica counts) and <a href="https://github.com/pkolaczk/fclones">fclones</a> by Piotr Kołaczkowski (sampling both ends, careful handling of links). The code is <code>ua</code>'s own.</p>
+<h3>Which should you use?</h3>
+<p>If you want a tool that also removes or links duplicates, or that tunes itself for spinning disks, use <a href="https://github.com/pkolaczk/fclones">fclones</a>. <a href="https://github.com/jRimbault/yadf">yadf</a> is about as fast as <code>ua</code> and uses less memory. Use <code>ua</code> for one line per set, <code>-i</code>, <code>-w</code>, <code>-m</code>, <code>kua</code>, and a tool that cannot modify your files.</p>
+</main>
+<footer class="soft">
+<p>Mozilla Public License 1.1, or alternatively the GNU GPL, as the original. <a href="https://github.com/tomhebbron/ua">Source on GitHub</a>.</p>
+</footer>
+</body>
+</html>

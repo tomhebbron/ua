@@ -16,6 +16,9 @@ the file to compare with (required)
 .B \-r
 search directories; symbolic links found inside them are not followed
 .TP
+\fB\-\-depth\fR, \fB\-\-min\fR, \fB\-\-max\fR, \fB\-\-no\-empty\fR, \fB\-\-name\fR, \fB\-\-regex\fR, \fB\-\-skip\-links\fR
+choose files, as in \fBua\fR(1)
+.TP
 .B \-i
 ignore the case of ASCII letters
 .TP
@@ -29,7 +32,8 @@ do not compare file sizes first
 NUL terminated input and output
 .TP
 \fB\-j\fR \fIn\fR
-number of threads (default: sixteen per CPU, at most 64)
+number of threads (default: 32 per CPU, at most 128; fewer if the open file
+limit is low)
 .TP
 \fB\-b\fR \fIsize\fR
 accepted for compatibility; has no effect

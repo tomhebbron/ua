@@ -39,3 +39,32 @@ pub fn open(path: &Path, access: Access) -> io::Result<File> {
         File::open(path)
     }
 }
+
+/// The most threads that can each hold open files without running into the
+/// process's limit. Running out would not be an error worth the name: files
+/// that could not be opened would be left out of the result.
+pub fn thread_limit() -> usize {
+    #[cfg(unix)]
+    if let Some(files) = rustix::process::getrlimit(rustix::process::Resource::Nofile).current {
+        return threads_for(files);
+    }
+    usize::MAX
+}
+
+/// A comparison holds two files open; allow twice that, and some for the rest.
+#[cfg(unix)]
+fn threads_for(open_files: u64) -> usize {
+    usize::try_from(open_files.saturating_sub(16) / 4)
+        .unwrap_or(usize::MAX)
+        .max(1)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    #[test]
+    fn threads_fit_the_open_file_limit() {
+        assert_eq!(super::threads_for(256), 60);
+        assert_eq!(super::threads_for(1024), 252);
+        assert_eq!(super::threads_for(3), 1);
+    }
+}

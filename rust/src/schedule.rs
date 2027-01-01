@@ -5,8 +5,8 @@
 //! a shared cursor, which keeps reads in the order the caller chose.
 //!
 //! `yadf` also runs helper threads that ask the kernel for files shortly before
-//! they are needed. That was tried here: with 64 reader threads it added nothing
-//! measurable, so it was left out.
+//! they are needed. That was tried here: with enough reader threads it added
+//! nothing measurable, so it was left out.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 

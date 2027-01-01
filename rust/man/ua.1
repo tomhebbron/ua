@@ -14,8 +14,7 @@ input, one per line.
 .SH OPTIONS
 .TP
 .B \-r
-search directories. Symbolic links found inside them are not followed. A file
-reached from two operands is listed twice, as if it were two identical files.
+search directories. Symbolic links found inside them are not followed. A directory named twice, or inside another that is named, is searched once.
 .TP
 .B \-i
 ignore the case of ASCII letters
@@ -46,7 +45,8 @@ input names and output names are NUL terminated, and each set ends with an
 additional NUL. With \fB\-s\fR, only the sets are NUL terminated.
 .TP
 \fB\-j\fR \fIn\fR
-number of threads (default: sixteen per CPU, at most 64); 1 suits spinning disks
+number of threads (default: 32 per CPU, at most 128; fewer if the open file
+limit is low); 1 suits spinning disks
 .TP
 \fB\-b\fR \fIsize\fR
 accepted for compatibility; has no effect
@@ -56,6 +56,35 @@ report skipped files on standard error; before \fB\-h\fR, give longer help
 .TP
 .B \-h
 help
+.TP
+\fB\-\-depth\fR \fIn\fR
+search \fIn\fR levels; 1 is the files in a named directory. Implies \fB\-r\fR.
+.TP
+\fB\-\-min\fR \fIsize\fR, \fB\-\-max\fR \fIsize\fR
+ignore smaller or larger files. \fBk\fR, \fBM\fR, \fBG\fR are powers of 1000,
+\fBKiB\fR, \fBMiB\fR, \fBGiB\fR powers of 1024
+.TP
+.B \-\-no\-empty
+ignore empty files
+.TP
+\fB\-\-name\fR \fIglob\fR, \fB\-\-regex\fR \fIre\fR
+consider only matching file names; \fB\-\-name\fR may be repeated
+.TP
+.B \-\-skip\-links
+count a file once, however many names it has
+.TP
+.B \-\-verify
+confirm every set byte by byte
+.TP
+.B \-\-unique
+print files that have no duplicate
+.TP
+\fB\-\-more\-than\fR \fIn\fR, \fB\-\-fewer\-than\fR \fIn\fR
+print sets of more, or fewer, than \fIn\fR files
+.TP
+\fB\-\-format\fR \fIformat\fR
+\fBtext\fR (default), \fBfdupes\fR, \fBjson\fR, \fBndjson\fR or \fBcsv\fR.
+In JSON a name that is not UTF-8 is written as an array of bytes.
 .SH EXIT STATUS
 0 on success, even if some files were skipped; 1 on a usage or output error, or
 when given no arguments.

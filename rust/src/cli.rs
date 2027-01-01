@@ -13,6 +13,7 @@ use globset::{Glob, GlobSetBuilder};
 use regex::bytes::Regex;
 
 use crate::content::Normalise;
+use crate::sys;
 use crate::walk;
 
 /// One parsed option.
@@ -224,10 +225,13 @@ impl Common {
     /// Sizes the global thread pool. Call once, before any parallel work.
     pub fn start_threads(&self) -> Result<(), String> {
         rayon::ThreadPoolBuilder::new()
-            .num_threads(match self.threads {
-                0 => default_threads(),
-                n => n,
-            })
+            .num_threads(
+                match self.threads {
+                    0 => default_threads(),
+                    n => n,
+                }
+                .min(sys::thread_limit()),
+            )
             .build_global()
             .map_err(|e| e.to_string())
     }
@@ -278,11 +282,11 @@ impl Common {
     }
 }
 
-/// The default thread count: 16 per CPU, at most 64. These threads mostly wait
+/// The default thread count: 32 per CPU, at most 128. These threads mostly wait
 /// for the disk, and on solid state storage more requests in flight means more
 /// throughput. On a spinning disk use `-j1`.
 pub fn default_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_mul(16).min(64))
+    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_mul(32).min(128))
 }
 
 /// Reads terminated paths of any length. Empty records are ignored.

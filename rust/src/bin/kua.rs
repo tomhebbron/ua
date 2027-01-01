@@ -24,7 +24,7 @@ where OPTION is
   -n:         do not compare file sizes first
   -v:         verbose output (prints stuff to stderr), verbose help
   -0:         NUL terminated input and output
-  -j <n>:     number of threads (default: 16 per CPU, max 64)
+  -j <n>:     number of threads (default: 32 per CPU, max 128)
   -b <bsize>: accepted for compatibility, has no effect
   -h:         this help (-vh more verbose help)
   -           read file names from stdin

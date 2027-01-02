@@ -248,7 +248,10 @@ fn searches_directories() {
 #[test]
 fn searches_very_deep_trees() {
     let dir = Dir::new();
-    let deep = dir.0.join("d/".repeat(1500));
+    // As deep as the longest path the system accepts allows: 4096 bytes on
+    // Linux, 1024 on macOS.
+    let levels = if cfg!(target_os = "linux") { 1500 } else { 400 };
+    let deep = dir.0.join("d/".repeat(levels));
     fs::create_dir_all(&deep).unwrap();
     fs::write(deep.join("one"), "x").unwrap();
     fs::write(deep.join("two"), "x").unwrap();
